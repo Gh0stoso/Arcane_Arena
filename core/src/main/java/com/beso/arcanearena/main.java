@@ -756,72 +756,79 @@ public class main extends ApplicationAdapter implements InputProcessor {
     }
 
     private void updatePlayer(float dt) {
-        // --- 1. MOVEMENT (Touch OR Keyboard) ---
-        Vector2 moveDir = new Vector2();
+        // Movement
+        tmpVec.setZero();
 
-        // Check Touch
-        if (leftActive) {
-            moveDir.set(leftPos).sub(leftOrigin);
-            float len = moveDir.len();
-            if (len > joystickDeadzone) {
-                moveDir.nor().scl(Math.min(len, 100) / 100f);
-            } else {
-                moveDir.setZero();
+        if (Gdx.input.isKeyPressed(Input.Keys.W)) tmpVec.y += 1f;
+        if (Gdx.input.isKeyPressed(Input.Keys.S)) tmpVec.y -= 1f;
+        if (Gdx.input.isKeyPressed(Input.Keys.A)) tmpVec.x -= 1f;
+        if (Gdx.input.isKeyPressed(Input.Keys.D)) tmpVec.x += 1f;
+        // Keyboard: SPACE triggers special ability
+        if (Gdx.input.isKeyJustPressed(Input.Keys.SPACE)) {
+            if (specialAbilityCooldown <= 0f) {
+                activateSpecialAbility();
             }
         }
+        
+// Only move if player actually pressed something
+        if (!tmpVec.isZero()) {
+            tmpVec.nor().scl(playerSpeed * dt);
+            player.add(tmpVec);
 
-        // Check Keyboard (WASD) - Overrides touch if pressed
-        boolean keyMoved = false;
-        if (Gdx.input.isKeyPressed(com.badlogic.gdx.Input.Keys.W) || Gdx.input.isKeyPressed(com.badlogic.gdx.Input.Keys.UP)) { moveDir.y = 1; keyMoved = true; }
-        if (Gdx.input.isKeyPressed(com.badlogic.gdx.Input.Keys.S) || Gdx.input.isKeyPressed(com.badlogic.gdx.Input.Keys.DOWN)) { moveDir.y = -1; keyMoved = true; }
-        if (Gdx.input.isKeyPressed(com.badlogic.gdx.Input.Keys.A) || Gdx.input.isKeyPressed(com.badlogic.gdx.Input.Keys.LEFT)) { moveDir.x = -1; keyMoved = true; }
-        if (Gdx.input.isKeyPressed(com.badlogic.gdx.Input.Keys.D) || Gdx.input.isKeyPressed(com.badlogic.gdx.Input.Keys.RIGHT)) { moveDir.x = 1; keyMoved = true; }
-
-        if (keyMoved) moveDir.nor(); // Normalize diagonal speed
-
-        // Apply Movement
-        if (moveDir.len2() > 0) {
-            player.mulAdd(moveDir, playerSpeed * dt);
             player.x = MathUtils.clamp(player.x, 0, WORLD_SIZE);
             player.y = MathUtils.clamp(player.y, 0, WORLD_SIZE);
 
+            // Optional dust when moving with keyboard
             if (MathUtils.randomBoolean(0.3f)) {
-                spawnParticle(player.x + MathUtils.random(-20, 20), player.y + MathUtils.random(-20, 20), PARTICLE_DUST, ParticleType.BULLET_TRAIL);
+                spawnParticle(
+                    player.x + MathUtils.random(-20, 20),
+                    player.y + MathUtils.random(-20, 20),
+                    PARTICLE_DUST,
+                    ParticleType.BULLET_TRAIL
+                );
             }
         }
 
-        // --- 2. SHOOTING (Touch OR Mouse) ---
-        boolean wantsToShoot = false;
-        calcShootDir.setZero();
+        if (leftActive) {
+            tmpVec.set(leftPos).sub(leftOrigin);
+            float len = tmpVec.len();
+            if (len > joystickDeadzone) { // Apply deadzone
+                tmpVec.nor().scl(Math.min(len, 100) / 100f);
+                player.mulAdd(tmpVec, playerSpeed * dt);
+                player.x = MathUtils.clamp(player.x, 0, WORLD_SIZE);
+                player.y = MathUtils.clamp(player.y, 0, WORLD_SIZE);
 
-        // Check Touch Aim
-        if (rightActive && isShooting) {
-            wantsToShoot = true;
-            if (autoAimEngaged) {
-                Enemy target = findClosestEnemy();
-                if (target != null) {
-                    calcShootDir.set(target.pos).sub(player).nor();
-                } else {
-                    calcShootDir.set(lastShootDirection);
+                // Create dust particles when moving
+                if (MathUtils.randomBoolean(0.3f)) {
+                    spawnParticle(
+                        player.x + MathUtils.random(-20, 20),
+                        player.y + MathUtils.random(-20, 20),
+                        PARTICLE_DUST,
+                        ParticleType.BULLET_TRAIL
+                    );
                 }
-            } else {
-                calcShootDir.set(rightPos).sub(rightOrigin).nor();
             }
         }
-        // Check Mouse Aim (If not using touch)
-        else if (Gdx.input.isButtonPressed(com.badlogic.gdx.Input.Buttons.LEFT)) {
-            wantsToShoot = true;
-            // Unproject mouse position to game world
-            tmpVec3.set(Gdx.input.getX(), Gdx.input.getY(), 0);
-            camera.unproject(tmpVec3);
-            calcShootDir.set(tmpVec3.x, tmpVec3.y).sub(player).nor();
-            // Mouse is always "Manual Aim"
-        }
 
-        // Execute Shot
-        if (wantsToShoot) {
+        // --- Shooting Logic ---
+        if (rightActive && isShooting) {
             shootTimer -= dt;
             if (shootTimer <= 0) {
+                calcShootDir.setZero(); // Reset
+
+                if (autoAimEngaged) {
+                    Enemy target = findClosestEnemy();
+                    if (target != null) {
+                        calcShootDir.set(target.pos).sub(player).nor();
+                    } else {
+                        calcShootDir.set(lastShootDirection);
+                    }
+                } else {
+                    // Manual Aim
+                    calcShootDir.set(rightPos).sub(rightOrigin).nor();
+                }
+
+                // Only shoot if length is valid
                 if (calcShootDir.len2() > 0.01f) {
                     shoot(calcShootDir);
                     lastShootDirection.set(calcShootDir);
@@ -830,18 +837,16 @@ public class main extends ApplicationAdapter implements InputProcessor {
             }
         }
 
-        // Spacebar for Special Ability
-        if (Gdx.input.isKeyJustPressed(com.badlogic.gdx.Input.Keys.SPACE)) {
-            if (specialAbilityCooldown <= 0) {
-                activateSpecialAbility();
-            }
-        }
-
-        // ... (Keep existing Regen and Cooldown logic below) ...
+        // Regen
         float regenAmt = playerEnhancements[Enhancement.HEALTH_REGEN.ordinal()].currentLevel * 2.0f;
         if (playerHealth < playerMaxHealth && regenAmt > 0 && gameTime - lastDamageTime > 3.0f) {
             playerHealth = Math.min(playerHealth + regenAmt * dt, playerMaxHealth);
+            if (MathUtils.randomBoolean(0.1f)) {
+                spawnParticle(player.x, player.y, PARTICLE_SOUL, ParticleType.HEAL);
+            }
         }
+
+        // Cooldowns
         if (specialAbilityCooldown > 0) specialAbilityCooldown -= dt;
         if (damageVignette > 0) damageVignette = Math.max(0, damageVignette - dt);
         if (screenShakeTimer > 0) screenShakeTimer -= dt;
